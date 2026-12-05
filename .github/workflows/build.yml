@@ -61,7 +61,9 @@ jobs:
           APK=app/build/outputs/apk/release/app-release.apk
           test -f "$APK" || { echo "::error::Keine signierte APK gefunden"; ls -R app/build/outputs/apk; exit 1; }
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          "$BT/apksigner" verify --print-certs "$APK" | grep -E "Signer #1 certificate (DN|SHA-256)"
+          echo "build-tools: $BT"
+          "$BT/apksigner" verify --verbose --print-certs "$APK" 2>&1 | grep -viE "^WARNING: META-INF" || true
+          "$BT/apksigner" verify "$APK"
           PERMS=$("$BT/aapt2" dump permissions "$APK")
           echo "$PERMS"
           if echo "$PERMS" | grep -q "android.permission.INTERNET"; then
