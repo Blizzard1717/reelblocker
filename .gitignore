@@ -1,0 +1,16 @@
+# Build
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+
+# Signierschlüssel NIEMALS committen
+*.jks
+*.keystore
+*.p12
+*.pfx
+keystore*
+signing*/

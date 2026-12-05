@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ReelBlocker</string>
+    <string name="service_summary">Sperrt Reels, Entdecken und TikTok-Feeds. Chats bleiben frei.</string>
+    <string name="service_description">ReelBlocker liest ausschließlich den Bildschirminhalt von Instagram und TikTok, um Reels, das Entdecken-Raster und die TikTok-Feeds zu erkennen und dich dann sofort zurück in deine Nachrichten zu schicken. Es werden keine Daten gesammelt oder versendet; die App hat keinen Internetzugriff.</string>
+</resources>
