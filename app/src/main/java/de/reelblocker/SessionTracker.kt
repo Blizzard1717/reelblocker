@@ -9,7 +9,7 @@ enum class Decision {
     EXIT_TO_INBOX,
     /** Aus einem erlaubten Einzelvideo weitergewischt: zurück in den Chat. */
     BACK_TO_CHAT,
-    /** Home-Feed zu weit gescrollt: zurück an den Anfang. */
+    /** Zu viele vorgeschlagene Beiträge im Home-Feed: in die Nachrichten. */
     FEED_LIMIT,
 }
 

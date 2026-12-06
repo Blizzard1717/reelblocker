@@ -42,39 +42,6 @@ class ClassifierTest {
     @Test fun igFullscreenReelWithoutNavIsVideo() =
         assertEquals(ScreenType.VIDEO, type(ig, listOf(Node(id = "clips_viewer_view_pager"), Node(id = "clips_author_username", text = "anna"))))
 
-    @Test fun igHomeFeedEndMarkerIsBlockedWithOwnExit() {
-        val c = Classifier.classify(ig, igNav("feed_tab") + Node(text = "Du bist auf dem neuesten Stand"))
-        assertEquals(ScreenType.BLOCK, c.type)
-        assertEquals("Instagram: Ende des Home-Feeds", c.ruleName)
-        assertEquals(true, c.exit?.first() is Exit.Tap)
-    }
-
-    @Test fun igEnglishCaughtUpWithCurlyApostropheIsBlocked() =
-        assertEquals(ScreenType.BLOCK, type(ig, igNav("feed_tab") + Node(text = "You’re all caught up")))
-
-    @Test fun igSuggestedPostsHeaderIsBlocked() =
-        assertEquals(ScreenType.BLOCK, type(ig, igNav("feed_tab") + Node(text = "Vorgeschlagene Beiträge")))
-
-    @Test fun igSuggestedPostsOutsideHomeFeedIsAllowed() =
-        assertEquals(ScreenType.OTHER, type(ig, igNav("profile_tab") + Node(text = "Vorgeschlagene Beiträge")))
-
-    @Test fun igNormalHomeFeedIsAllowedAndRecognizedAsFeed() {
-        val nodes = igNav("feed_tab") + Node(id = "row_feed_photo_profile_name", text = "anna")
-        assertEquals(ScreenType.OTHER, type(ig, nodes))
-        assertEquals(true, ig.feedLimit!!.isFeed(nodes))
-    }
-
-    @Test fun igFeedLimitTriggersOnlyDeepInTallList() {
-        val limit = ig.feedLimit!!
-        val h = 2400
-        fun scroll(from: Int, scrollerHeight: Int = 2000) = ScrollInfo(from, from + 2, 300, -1, scrollerHeight, h)
-        assertEquals(false, limit.exceeded(scroll(10)))
-        assertEquals(false, limit.exceeded(scroll(Rules.IG_HOME_FEED_MAX_ITEM_INDEX)))
-        assertEquals(true, limit.exceeded(scroll(Rules.IG_HOME_FEED_MAX_ITEM_INDEX + 1)))
-        // Story-Leiste oben (flach) zählt nicht
-        assertEquals(false, limit.exceeded(scroll(Rules.IG_HOME_FEED_MAX_ITEM_INDEX + 50, scrollerHeight = 300)))
-    }
-
     @Test fun igChatThreadIsChat() =
         assertEquals(ScreenType.CHAT, type(ig, listOf(Node(id = "row_thread_composer_edittext", editable = true, hint = "Nachricht …"))))
 

@@ -30,7 +30,7 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             NAME="${GITHUB_REF_NAME#v}"
           else
-            NAME="0.1.${{ github.run_number }}"
+            NAME="$(sed -n 's/^rbVersion=//p' gradle.properties)-build.${{ github.run_number }}"
           fi
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
           echo "code=${{ github.run_number }}" >> "$GITHUB_OUTPUT"

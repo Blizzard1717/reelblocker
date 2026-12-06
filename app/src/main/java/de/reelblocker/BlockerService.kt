@@ -22,16 +22,25 @@ class BlockerService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private val tracker = SessionTracker { SystemClock.elapsedRealtime() }
 
+    /** Zähler für vorgeschlagene Instagram-Beiträge – dauerhaft gespeichert. */
+    private val limiter by lazy {
+        SuggestedFeedLimiter(
+            store = PrefsStore(getSharedPreferences("reelblocker_state", MODE_PRIVATE)),
+            time = AndroidTime(contentResolver),
+        )
+    }
+
     private var pendingPkg: String? = null
     private var evalScheduled = false
 
     private var cooldownUntil = 0L
     private var exitStep = 0
     private var currentPlan: List<Exit>? = null
-    private var onHomeFeed = false
-    private var feedLimitQuietUntil = 0L
     private var allowedSince: Long? = null
     private var lastEvalAt = 0L
+
+    /** Für die Diagnose: welche Aktion zuletzt lief, damit danach das Ergebnis geloggt wird. */
+    private var lastActionForReport: String? = null
 
     private val evalRunnable = Runnable {
         evalScheduled = false
@@ -67,6 +76,7 @@ class BlockerService : AccessibilityService() {
 
         if (Diagnostics.startIfArmed(this, pkg)) {
             toast("ReelBlocker: Diagnose läuft (${Rules.DIAGNOSE_DURATION_MS / 1000} s)")
+            Diagnostics.log("START Instagram-Vorschläge: ${limiter.status()}")
             handler.postDelayed(diagTick, 1000)
         }
 
@@ -78,10 +88,11 @@ class BlockerService : AccessibilityService() {
 
         // Fensterwechsel schnell prüfen, Inhaltsänderungen gebündelt und höchstens ~2x pro Sekunde
         // (laufende Videos lösen ständig Inhaltsänderungen aus – das schont den Akku).
-        val delay = if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            60L
-        } else {
-            maxOf(180L, lastEvalAt + MIN_CONTENT_EVAL_INTERVAL_MS - SystemClock.elapsedRealtime())
+        val delay = when (event.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> 60L
+            // Scrollen im Feed: zügig prüfen, damit ein neuer vorgeschlagener Beitrag sofort zählt.
+            AccessibilityEvent.TYPE_VIEW_SCROLLED -> maxOf(120L, lastEvalAt + MIN_SCROLL_EVAL_INTERVAL_MS - SystemClock.elapsedRealtime())
+            else -> maxOf(180L, lastEvalAt + MIN_CONTENT_EVAL_INTERVAL_MS - SystemClock.elapsedRealtime())
         }
         scheduleEval(pkg, delay)
     }
@@ -105,20 +116,11 @@ class BlockerService : AccessibilityService() {
             scrollerHeight = rect.height(),
             screenHeight = resources.displayMetrics.heightPixels,
         )
-        var decision = tracker.onScroll(pkg, info)
-        val limit = Rules.forPackage(pkg)?.feedLimit
-        if (decision == Decision.NONE && onHomeFeed && limit != null && limit.exceeded(info) &&
-            SystemClock.elapsedRealtime() >= feedLimitQuietUntil
-        ) {
-            decision = Decision.FEED_LIMIT
-            // Instagram braucht einen Moment, um nach oben zu springen; Scrolls währenddessen nicht erneut werten.
-            feedLimitQuietUntil = SystemClock.elapsedRealtime() + FEED_LIMIT_QUIET_MS
-        }
+        val decision = tracker.onScroll(pkg, info)
         Diagnostics.log(
             "EVENT Scroll $pkg cls=${event.className} id=${src?.viewIdResourceName} " +
                 "from=${info.fromIndex} to=${info.toIndex} count=${info.itemCount} scrollY=${info.scrollY} " +
-                "h=${info.scrollerHeight}/${info.screenHeight} pager=${info.isFullscreenPager} " +
-                "homeFeed=$onHomeFeed -> $decision ${tracker.note}"
+                "h=${info.scrollerHeight}/${info.screenHeight} pager=${info.isFullscreenPager} -> $decision ${tracker.note}"
         )
         if (decision != Decision.NONE) act(pkg, decision, null, null)
     }
@@ -132,14 +134,45 @@ class BlockerService : AccessibilityService() {
         val snap = Snapshotter.capture(root)
         val cls = Classifier.classify(app, snap.nodes)
         val authors = if (cls.type == ScreenType.VIDEO) Classifier.authors(app, snap.nodes) else emptySet()
-        val decision = tracker.onScreen(pkg, cls.type, authors)
-        onHomeFeed = cls.type == ScreenType.OTHER && app.feedLimit?.isFeed(snap.nodes) == true
+        var decision = tracker.onScreen(pkg, cls.type, authors)
+        val recording = Diagnostics.state == Diagnostics.State.RECORDING
 
-        if (Diagnostics.state == Diagnostics.State.RECORDING) {
+        // Ergebnis der letzten Aktion festhalten (z. B. ob der Sprung in die Nachrichten geklappt hat).
+        lastActionForReport?.let { action ->
+            if (SystemClock.elapsedRealtime() >= cooldownUntil) {
+                Diagnostics.log(
+                    "ERGEBNIS nach '$action': jetzt ${cls.type} (${cls.ruleName ?: "keine Regel"}), " +
+                        "Nachrichten erreicht: ${if (cls.type == ScreenType.CHAT) "ja" else "nein"}"
+                )
+                lastActionForReport = null
+            }
+        }
+
+        // Instagram-Home-Feed: vorgeschlagene Beiträge zählen.
+        val sp = app.suggested
+        var feedNote = ""
+        if (sp != null && decision == Decision.NONE && cls.type == ScreenType.OTHER &&
+            Classifier.isSuggestedFeed(sp, snap.nodes)
+        ) {
+            val posts = Classifier.suggestedPosts(sp, snap.nodes)
+            val r = limiter.observe(posts)
+            if (r.trigger) decision = Decision.FEED_LIMIT
+            if (recording) {
+                feedNote = " | Home-Feed: ZÄHLER ${r.count}/${r.limit}" +
+                    (if (r.newlyCounted.isNotEmpty()) ", neu gezählt: ${r.newlyCounted}" else "") +
+                    (if (posts.isNotEmpty()) ", sichtbar vorgeschlagen: ${posts.map { it.username }}" else ", kein Vorschlag sichtbar") +
+                    (if (r.locked) ", GESPERRT bis ${r.lockedUntilWallMs?.let { SuggestedFeedLimiter.fmt(it) }}" else ", nicht gesperrt") +
+                    (if (r.wasReset) ", (10 min ruhig: zurückgesetzt)" else "") +
+                    (if (r.trigger) " -> SPRUNG IN DIE NACHRICHTEN" else "")
+            }
+        } else if (recording && sp != null) {
+            feedNote = " | Instagram-Vorschläge: ${limiter.status()}"
+        }
+
+        if (recording) {
             Diagnostics.log(
                 "BEWERTUNG $pkg: ${cls.type} (${cls.ruleName ?: "keine Regel"}) -> $decision | ${tracker.note}" +
-                    (if (authors.isNotEmpty()) " | Urheber=$authors" else "") +
-                    (if (onHomeFeed) " | Home-Feed" else "")
+                    (if (authors.isNotEmpty()) " | Urheber=$authors" else "") + feedNote
             )
             cls.reasons.forEach { Diagnostics.log("   grund: $it") }
             Diagnostics.dumpTree(pkg, snap.nodes, force = decision != Decision.NONE)
@@ -169,7 +202,6 @@ class BlockerService : AccessibilityService() {
         val app = Rules.forPackage(pkg) ?: return
         val plan: List<Exit> = when (decision) {
             Decision.BACK_TO_CHAT -> listOf(Exit.Back, Exit.Back) + app.exitPlan
-            Decision.FEED_LIMIT -> app.feedLimit?.exit ?: app.exitPlan
             else -> ruleExit ?: app.exitPlan
         }
         if (currentPlan != plan) {
@@ -179,21 +211,32 @@ class BlockerService : AccessibilityService() {
 
         val snapshot = snap ?: rootInActiveWindow?.let { Snapshotter.capture(it) }
         var done = false
+        var doneStep: Exit? = null
         while (!done && exitStep < plan.size) {
             val step = plan[exitStep]
             exitStep++
             done = perform(pkg, step, snapshot)
-            Diagnostics.log("AKTION $step -> ${if (done) "ausgeführt" else "nicht möglich"}")
+            if (done) doneStep = step
+            Diagnostics.log("AKTION ($decision) ${describe(step)} -> ${if (done) "ausgeführt" else "nicht möglich"}")
         }
         if (!done) {
             // Plan erschöpft: letzten Schritt (Startbildschirm) wiederholen.
             exitStep = plan.size - 1
+            doneStep = plan.last()
             perform(pkg, plan.last(), snapshot)
-            Diagnostics.log("AKTION ${plan.last()} (Wiederholung)")
+            Diagnostics.log("AKTION ($decision) ${describe(plan.last())} (Wiederholung)")
         }
+        lastActionForReport = doneStep?.let { describe(it) }
 
         cooldownUntil = SystemClock.elapsedRealtime() + Rules.ACTION_COOLDOWN_MS
         scheduleEval(pkg, Rules.ACTION_COOLDOWN_MS + 100)
+    }
+
+    private fun describe(step: Exit): String = when (step) {
+        is Exit.Tap -> "Tippen auf ${step.signals.firstOrNull() ?: "?"}…"
+        is Exit.DeepLink -> "Deep Link ${step.uri}"
+        is Exit.Back -> "Zurück"
+        is Exit.Home -> "Startbildschirm"
     }
 
     private fun perform(pkg: String, step: Exit, snap: Snapshot?): Boolean = when (step) {
@@ -219,16 +262,22 @@ class BlockerService : AccessibilityService() {
     private fun tap(signals: List<Signal>, snap: Snapshot): Boolean {
         for (s in signals) {
             val idx = snap.nodes.indexOfFirst { s.matches(it) }
-            if (idx < 0) continue
+            if (idx < 0) {
+                Diagnostics.log("   Klick: $s nicht gefunden")
+                continue
+            }
             var target: AccessibilityNodeInfo? = snap.refs[idx]
             var hops = 0
             while (target != null && !target.isClickable && hops < 5) {
                 target = target.parent
                 hops++
             }
-            if (target != null && target.isClickable && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                return true
-            }
+            val clicked = target != null && target.isClickable && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            Diagnostics.log(
+                "   Klick: $s gefunden (${Classifier.describe(snap.nodes[idx])}), " +
+                    "klickbar=${target?.isClickable == true}, performAction=$clicked"
+            )
+            if (clicked) return true
         }
         return false
     }
@@ -239,7 +288,7 @@ class BlockerService : AccessibilityService() {
 
     companion object {
         private const val MIN_CONTENT_EVAL_INTERVAL_MS = 450L
-        private const val FEED_LIMIT_QUIET_MS = 2_000L
+        private const val MIN_SCROLL_EVAL_INTERVAL_MS = 250L
 
         /** Für die Anzeige in der App: läuft der Dienst gerade? */
         @Volatile var running: Boolean = false

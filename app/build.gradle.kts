@@ -8,7 +8,7 @@ plugins {
 // Versionsnummern kommen aus dem CI (-PversionCode=… -PversionName=…).
 // versionCode steigt mit jedem Build, damit Updates sich über die alte Version installieren lassen.
 val rbVersionCode = (findProperty("versionCode") as String?)?.toIntOrNull() ?: 1
-val rbVersionName = (findProperty("versionName") as String?) ?: "0.1.0-dev"
+val rbVersionName = (findProperty("versionName") as String?) ?: (findProperty("rbVersion") as String? ?: "0.0.0")
 
 // Signierdaten kommen ausschließlich aus Umgebungsvariablen (im CI aus GitHub Secrets).
 // Der Keystore liegt nie im Repository.

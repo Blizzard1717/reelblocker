@@ -47,6 +47,45 @@ object Classifier {
         return out
     }
 
+    /** Ist gerade der Bildschirm zu sehen, auf dem vorgeschlagene Beiträge gezählt werden? */
+    fun isSuggestedFeed(rules: SuggestedPostRules, nodes: List<Node>): Boolean =
+        matchRule(rules.feedScreen, nodes) != null
+
+    /**
+     * Alle sichtbaren vorgeschlagenen Beiträge. Die Knotenliste ist in Baum-Reihenfolge (Tiefensuche),
+     * deshalb gehören alle direkt folgenden Knoten mit größerer Tiefe zur Kopfzeile.
+     */
+    fun suggestedPosts(rules: SuggestedPostRules, nodes: List<Node>): List<SuggestedPost> {
+        val out = mutableListOf<SuggestedPost>()
+        for ((i, header) in nodes.withIndex()) {
+            if (!rules.postHeader.matches(header)) continue
+            var end = i + 1
+            while (end < nodes.size && nodes[end].depth > header.depth) end++
+            val group = nodes.subList(i, end)
+
+            val markerNodes = group.filter { n -> rules.suggestedMarkers.any { it.matches(n) } }
+            if (markerNodes.isEmpty()) continue
+
+            val username = rules.usernameSignals.firstNotNullOfOrNull { s ->
+                group.firstOrNull { s.matches(it) }?.let { it.text ?: it.desc }
+            } ?: group.firstNotNullOfOrNull { n ->
+                n.text?.takeIf { it.isNotBlank() && n !in markerNodes }
+            } ?: "?"
+
+            // Wiedererkennung: Beschreibung der Kopfzeile (enthält meist Name + Zeit),
+            // sonst alle Texte der Kopfzeile außer "Für dich vorgeschlagen"/"Folgen".
+            val key = header.desc?.takeIf { it.isNotBlank() }
+                ?: group.filter { it !in markerNodes }
+                    .flatMap { listOfNotNull(it.text, it.desc) }
+                    .filter { it.isNotBlank() }
+                    .joinToString(" | ")
+                    .ifBlank { username }
+            val cleanKey = key.replace('\n', ' ').take(200)
+            if (out.none { it.key == cleanKey }) out += SuggestedPost(cleanKey, username.trim())
+        }
+        return out
+    }
+
     fun describe(n: Node): String = buildList {
         n.id?.let { add("id=$it") }
         n.text?.let { add("text=\"${it.take(40)}\"") }

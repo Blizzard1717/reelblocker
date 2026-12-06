@@ -42,6 +42,8 @@ enum class ScreenType {
 data class Signal(
     /** Teilstring der View-ID (ohne Paketpräfix), Groß-/Kleinschreibung egal. */
     val id: String? = null,
+    /** Regex auf die View-ID (ohne Paketpräfix), wenn ein Teilstring nicht genau genug ist. */
+    val idRegex: Regex? = null,
     /** Regex auf Text ODER Content-Description ODER Hint. */
     val label: Regex? = null,
     /** Regex nur auf den Hint (Platzhaltertext in Eingabefeldern). */
@@ -57,6 +59,7 @@ data class Signal(
     fun matches(n: Node): Boolean {
         if (!n.visible) return false
         if (id != null && (n.id == null || !n.id.contains(id, ignoreCase = true))) return false
+        if (idRegex != null && (n.id == null || !idRegex.containsMatchIn(n.id))) return false
         if (label != null) {
             val hit = listOfNotNull(n.text, n.desc, n.hint).any { label.containsMatchIn(it) }
             if (!hit) return false
@@ -77,6 +80,7 @@ data class Signal(
 
     override fun toString(): String = buildList {
         id?.let { add("id~$it") }
+        idRegex?.let { add("id~/${it.pattern}/") }
         label?.let { add("label~/${it.pattern}/") }
         hint?.let { add("hint~/${it.pattern}/") }
         cls?.let { add("cls~$it") }
@@ -105,25 +109,6 @@ data class ScreenRule(
     val exit: List<Exit>? = null,
 )
 
-/**
- * Begrenzung des normalen Home-Feeds: Er bleibt erlaubt, aber nicht endlos.
- * Ist die Grenze erreicht, wird [exit] ausgeführt (z. B. zurück an den Anfang des Feeds).
- */
-data class FeedLimit(
-    /** Alle diese Signale müssen da sein, damit der Bildschirm als Home-Feed gilt. */
-    val screen: List<Signal>,
-    /** Ab dieser Position in der Feed-Liste (Eintrag Nr.) ist Schluss. */
-    val maxItemIndex: Int,
-    val exit: List<Exit>,
-) {
-    fun isFeed(nodes: List<Node>): Boolean = screen.isNotEmpty() && screen.all { it.findIn(nodes) != null }
-
-    /** Nur die große, senkrechte Feed-Liste zählt (nicht z. B. die Story-Leiste oben). */
-    fun exceeded(info: ScrollInfo): Boolean =
-        info.screenHeight > 0 && info.scrollerHeight >= info.screenHeight * 0.5 &&
-            info.fromIndex > maxItemIndex
-}
-
 /** Wie die App den Nutzer aus einem gesperrten Bereich holt. */
 sealed class Exit {
     /** Einen Knopf in der App antippen (z. B. den Posteingang-Tab). */
@@ -147,8 +132,8 @@ data class AppRules(
     val authorExtract: Regex? = null,
     /** Reihenfolge der Ausstiegs-Versuche, wenn ein gesperrter Bereich erkannt wurde. */
     val exitPlan: List<Exit>,
-    /** Optional: Begrenzung des Home-Feeds. */
-    val feedLimit: FeedLimit? = null,
+    /** Optional: Begrenzung vorgeschlagener Beiträge im Home-Feed. */
+    val suggested: SuggestedPostRules? = null,
 )
 
 data class Classification(
@@ -159,3 +144,21 @@ data class Classification(
     /** Eigener Ausstiegsplan der Regel, falls gesetzt. */
     val exit: List<Exit>? = null,
 )
+
+/**
+ * Erkennung vorgeschlagener Beiträge im Home-Feed (Instagram).
+ * Ein Beitrag zählt, wenn seine Kopfzeile [postHeader] sichtbar ist UND darin
+ * eines der [suggestedMarkers] steckt.
+ */
+data class SuggestedPostRules(
+    /** Nur auf diesem Bildschirm wird gezählt. */
+    val feedScreen: ScreenRule,
+    val postHeader: Signal,
+    val suggestedMarkers: List<Signal>,
+    val usernameSignals: List<Signal>,
+    val limit: Int,
+    val quietMs: Long,
+)
+
+/** Ein sichtbarer vorgeschlagener Beitrag. [key] dient zum Wiedererkennen (jeder zählt nur einmal). */
+data class SuggestedPost(val key: String, val username: String)

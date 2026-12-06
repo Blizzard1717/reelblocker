@@ -65,39 +65,49 @@ object Rules {
     )
 
     private val igProfileSignals = listOf(
-        Signal(id = "profile_header"),
+        // Anfang der ID, damit "row_feed_profile_header" (Kopfzeile eines Feed-Beitrags) NICHT passt.
+        Signal(idRegex = rx("^(row_)?profile_header")),
         Signal(id = "row_profile_header"),
         Signal(label = rx("^(Follower|Followers|Gefolgt|Following|Beiträge|Posts)$")),
     )
 
-    // Home-Feed: erlaubt, aber nicht endlos.
-    private val igHomeTabActive = Signal(id = "feed_tab", selected = true)
+    // ── Instagram-Home-Feed: vorgeschlagene Beiträge begrenzen ──
+    // Beiträge von Accounts, denen du folgst, sind unbegrenzt erlaubt.
+    // Gezählt werden nur VORGESCHLAGENE Beiträge (jeder einmal). Ab dem (Limit+1)-ten geht es
+    // in die Nachrichten, und der vorgeschlagene Feed bleibt gesperrt, bis 10 Minuten lang
+    // kein vorgeschlagener Beitrag mehr sichtbar war. Der Zustand überlebt Neustarts.
 
-    /** Am Ende des Home-Feeds: Home-Tab antippen (Instagram springt dann nach oben), sonst in den Posteingang. */
-    private val igHomeFeedExit = listOf(
-        Exit.Tap(listOf(Signal(id = "feed_tab"), Signal(label = rx("^(Startseite|Home)$")))),
-        Exit.DeepLink("instagram://direct-inbox"),
-        Exit.Back, Exit.Back,
-        Exit.Home,
+    /** So viele vorgeschlagene Beiträge sind erlaubt; der nächste löst den Sprung aus. */
+    const val IG_SUGGESTED_LIMIT = 4
+
+    /** Ruhezeit ohne sichtbaren vorgeschlagenen Beitrag, nach der Sperre und Zähler zurückgesetzt werden. */
+    const val IG_SUGGESTED_QUIET_MS = 10 * 60_000L
+
+    val IG_SUGGESTED = SuggestedPostRules(
+        // Nur im Home-Feed zählen (Home-Tab aktiv), nicht in Profilen oder Chats.
+        feedScreen = ScreenRule(
+            name = "Instagram: Home-Feed",
+            type = ScreenType.OTHER,
+            all = listOf(Signal(id = "feed_tab", selected = true)),
+            none = igProfileSignals + igChatSignals,
+        ),
+        // Kopfzeile eines Beitrags (Profilbild, Name, ggf. "Für dich vorgeschlagen" + "Folgen").
+        postHeader = Signal(id = "row_feed_profile_header"),
+        // Innerhalb der Kopfzeile: woran man einen vorgeschlagenen Beitrag erkennt.
+        suggestedMarkers = listOf(
+            Signal(id = "secondary_label", label = rx("(vorgeschlagen|suggested)")),
+            Signal(label = rx("^(Für dich vorgeschlagen|Suggested for you)$")),
+            Signal(id = "inline_follow_button", label = rx("^(Folgen|Follow)$")),
+        ),
+        // Innerhalb der Kopfzeile: der Benutzername (für Diagnose und zum Wiedererkennen).
+        usernameSignals = listOf(
+            Signal(id = "row_feed_photo_profile_name"),
+            Signal(id = "profile_name"),
+            Signal(id = "username"),
+        ),
+        limit = IG_SUGGESTED_LIMIT,
+        quietMs = IG_SUGGESTED_QUIET_MS,
     )
-
-    /**
-     * Zeichen dafür, dass die neuen Beiträge der Leute, denen du folgst, zu Ende sind
-     * und Instagram nur noch Vorschläge bzw. Älteres nachschiebt.
-     */
-    private val igFeedEndMarkers = listOf(
-        Signal(label = rx("^(Du bist auf dem neuesten Stand|Du bist auf dem Laufenden|You['’]re all caught up)")),
-        Signal(label = rx("^(Du hast alle neuen Beiträge|You['’]ve seen all new posts)")),
-        Signal(label = rx("^(Vorgeschlagene Beiträge|Suggested posts)$")),
-        Signal(label = rx("^(Ältere Beiträge ansehen|View older posts)$")),
-    )
-
-    /**
-     * Fallback, falls Instagram keine Ende-Markierung zeigt: ab dieser Position in der Feed-Liste ist Schluss.
-     * Erster Schätzwert – je nach Instagram-Version ist ein Beitrag 1 bis ~5 Listeneinträge.
-     * Mit einer Diagnose (im Home-Feed lange scrollen) lässt sich der Wert genau einstellen.
-     */
-    const val IG_HOME_FEED_MAX_ITEM_INDEX = 100
 
     val INSTAGRAM = AppRules(
         name = "Instagram",
@@ -125,13 +135,6 @@ object Rules {
                 none = igSearchActive + igProfileSignals + igChatSignals,
             ),
             ScreenRule(
-                name = "Instagram: Ende des Home-Feeds",
-                type = ScreenType.BLOCK,
-                all = listOf(igHomeTabActive),
-                any = igFeedEndMarkers,
-                exit = igHomeFeedExit,
-            ),
-            ScreenRule(
                 name = "Instagram: Reel im Vollbild",
                 type = ScreenType.VIDEO,
                 any = listOf(
@@ -155,23 +158,22 @@ object Rules {
             Signal(label = rx("^(Profilbild von .+|Profile picture of .+|.+'s profile picture)$")),
         ),
         authorExtract = rx("^(?:Profilbild von (.+)|Profile picture of (.+)|(.+)'s profile picture)$"),
+        // Raus = direkt in die Nachrichten: zuerst den Nachrichten-Tab unten antippen
+        // (laut Diagnose: FrameLayout id=direct_tab desc="Nachricht" in tab_bar), dann Deep Link.
         exitPlan = listOf(
-            Exit.DeepLink("instagram://direct-inbox"),
             Exit.Tap(
                 listOf(
                     Signal(id = "direct_tab"),
+                    Signal(label = rx("^(Nachricht|Nachrichten|Message|Messages|Direct|Messenger)$"), cls = "FrameLayout"),
                     Signal(id = "action_bar_inbox_button"),
-                    Signal(label = rx("^(Messenger|Direct|Nachrichten|Messages)$")),
+                    Signal(label = rx("^(Nachricht|Nachrichten|Message|Messages|Direct|Messenger)$")),
                 )
             ),
+            Exit.DeepLink("instagram://direct-inbox"),
             Exit.Back, Exit.Back, Exit.Back,
             Exit.Home,
         ),
-        feedLimit = FeedLimit(
-            screen = listOf(igHomeTabActive),
-            maxItemIndex = IG_HOME_FEED_MAX_ITEM_INDEX,
-            exit = igHomeFeedExit,
-        ),
+        suggested = IG_SUGGESTED,
     )
 
     // ───────────────────────────── TikTok ─────────────────────────────
