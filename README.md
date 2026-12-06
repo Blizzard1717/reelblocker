@@ -9,7 +9,10 @@ ReelBlocker hält dich aus den Endlos-Video-Feeds von Instagram und TikTok herau
 
 **Erlaubt:**
 
-- Chats und Direktnachrichten, Profile, Stories, der normale Instagram-Home-Feed, Kamera und Posten
+- Chats und Direktnachrichten, Profile, Stories, Kamera und Posten
+- Der normale Instagram-Home-Feed – aber **nicht endlos**: Sobald Instagram zeigt, dass du alle neuen Beiträge gesehen hast
+  („Du bist auf dem neuesten Stand“, „Vorgeschlagene Beiträge“, „Ältere Beiträge ansehen“), oder du sehr weit
+  nach unten gescrollt hast, springt der Feed wieder nach oben (klappt das nicht, landest du im Posteingang).
 - Die Suche nach Personen in Instagram (sobald du ins Suchfeld tippst)
 - Genau **ein** Video, das du aus einem Chat heraus öffnest. Wischst du zum nächsten Video weiter, landest du wieder im Chat.
 
@@ -97,6 +100,7 @@ Alles, was Instagram/TikTok-spezifisch ist (Paketnamen, View-IDs, Texte auf Deut
 steht in **einer** Datei: [`app/src/main/java/de/reelblocker/Rules.kt`](app/src/main/java/de/reelblocker/Rules.kt).
 Jede Regel kombiniert mehrere Signale (View-ID **und/oder** Beschriftung, ausgewählter Tab, An-/Abwesenheit anderer Elemente),
 damit eine einzelne umbenannte ID nicht alles lahmlegt. Unit-Tests dazu liegen unter `app/src/test/`.
+Wie tief man im Instagram-Home-Feed scrollen darf, steht dort als `IG_HOME_FEED_MAX_ITEM_INDEX`.
 
 Abgedeckte Pakete: Instagram `com.instagram.android`; TikTok `com.zhiliaoapp.musically` (die Version in Deutschland),
 `com.ss.android.ugc.trill` und `com.zhiliad.trill`.

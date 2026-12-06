@@ -6,7 +6,7 @@ object Classifier {
     fun classify(app: AppRules, nodes: List<Node>): Classification {
         for (rule in app.screens) {
             val reasons = matchRule(rule, nodes) ?: continue
-            return Classification(rule.type, rule.name, reasons)
+            return Classification(rule.type, rule.name, reasons, rule.exit)
         }
         return Classification(ScreenType.OTHER, null)
     }

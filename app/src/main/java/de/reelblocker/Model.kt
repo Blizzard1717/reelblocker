@@ -101,7 +101,28 @@ data class ScreenRule(
     val any: List<Signal> = emptyList(),
     val minAny: Int = 1,
     val none: List<Signal> = emptyList(),
+    /** Optional: eigener Ausstiegsplan statt des allgemeinen [AppRules.exitPlan]. */
+    val exit: List<Exit>? = null,
 )
+
+/**
+ * Begrenzung des normalen Home-Feeds: Er bleibt erlaubt, aber nicht endlos.
+ * Ist die Grenze erreicht, wird [exit] ausgeführt (z. B. zurück an den Anfang des Feeds).
+ */
+data class FeedLimit(
+    /** Alle diese Signale müssen da sein, damit der Bildschirm als Home-Feed gilt. */
+    val screen: List<Signal>,
+    /** Ab dieser Position in der Feed-Liste (Eintrag Nr.) ist Schluss. */
+    val maxItemIndex: Int,
+    val exit: List<Exit>,
+) {
+    fun isFeed(nodes: List<Node>): Boolean = screen.isNotEmpty() && screen.all { it.findIn(nodes) != null }
+
+    /** Nur die große, senkrechte Feed-Liste zählt (nicht z. B. die Story-Leiste oben). */
+    fun exceeded(info: ScrollInfo): Boolean =
+        info.screenHeight > 0 && info.scrollerHeight >= info.screenHeight * 0.5 &&
+            info.fromIndex > maxItemIndex
+}
 
 /** Wie die App den Nutzer aus einem gesperrten Bereich holt. */
 sealed class Exit {
@@ -126,6 +147,8 @@ data class AppRules(
     val authorExtract: Regex? = null,
     /** Reihenfolge der Ausstiegs-Versuche, wenn ein gesperrter Bereich erkannt wurde. */
     val exitPlan: List<Exit>,
+    /** Optional: Begrenzung des Home-Feeds. */
+    val feedLimit: FeedLimit? = null,
 )
 
 data class Classification(
@@ -133,4 +156,6 @@ data class Classification(
     val ruleName: String?,
     /** Für die Diagnose: welche Signale gegriffen haben. */
     val reasons: List<String> = emptyList(),
+    /** Eigener Ausstiegsplan der Regel, falls gesetzt. */
+    val exit: List<Exit>? = null,
 )

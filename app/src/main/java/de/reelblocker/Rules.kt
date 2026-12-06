@@ -70,6 +70,35 @@ object Rules {
         Signal(label = rx("^(Follower|Followers|Gefolgt|Following|Beiträge|Posts)$")),
     )
 
+    // Home-Feed: erlaubt, aber nicht endlos.
+    private val igHomeTabActive = Signal(id = "feed_tab", selected = true)
+
+    /** Am Ende des Home-Feeds: Home-Tab antippen (Instagram springt dann nach oben), sonst in den Posteingang. */
+    private val igHomeFeedExit = listOf(
+        Exit.Tap(listOf(Signal(id = "feed_tab"), Signal(label = rx("^(Startseite|Home)$")))),
+        Exit.DeepLink("instagram://direct-inbox"),
+        Exit.Back, Exit.Back,
+        Exit.Home,
+    )
+
+    /**
+     * Zeichen dafür, dass die neuen Beiträge der Leute, denen du folgst, zu Ende sind
+     * und Instagram nur noch Vorschläge bzw. Älteres nachschiebt.
+     */
+    private val igFeedEndMarkers = listOf(
+        Signal(label = rx("^(Du bist auf dem neuesten Stand|Du bist auf dem Laufenden|You['’]re all caught up)")),
+        Signal(label = rx("^(Du hast alle neuen Beiträge|You['’]ve seen all new posts)")),
+        Signal(label = rx("^(Vorgeschlagene Beiträge|Suggested posts)$")),
+        Signal(label = rx("^(Ältere Beiträge ansehen|View older posts)$")),
+    )
+
+    /**
+     * Fallback, falls Instagram keine Ende-Markierung zeigt: ab dieser Position in der Feed-Liste ist Schluss.
+     * Erster Schätzwert – je nach Instagram-Version ist ein Beitrag 1 bis ~5 Listeneinträge.
+     * Mit einer Diagnose (im Home-Feed lange scrollen) lässt sich der Wert genau einstellen.
+     */
+    const val IG_HOME_FEED_MAX_ITEM_INDEX = 100
+
     val INSTAGRAM = AppRules(
         name = "Instagram",
         packages = setOf("com.instagram.android"),
@@ -94,6 +123,13 @@ object Rules {
                 ),
                 // Erlaubt bleiben: aktive Suche nach Personen, Profile, Chats.
                 none = igSearchActive + igProfileSignals + igChatSignals,
+            ),
+            ScreenRule(
+                name = "Instagram: Ende des Home-Feeds",
+                type = ScreenType.BLOCK,
+                all = listOf(igHomeTabActive),
+                any = igFeedEndMarkers,
+                exit = igHomeFeedExit,
             ),
             ScreenRule(
                 name = "Instagram: Reel im Vollbild",
@@ -130,6 +166,11 @@ object Rules {
             ),
             Exit.Back, Exit.Back, Exit.Back,
             Exit.Home,
+        ),
+        feedLimit = FeedLimit(
+            screen = listOf(igHomeTabActive),
+            maxItemIndex = IG_HOME_FEED_MAX_ITEM_INDEX,
+            exit = igHomeFeedExit,
         ),
     )
 

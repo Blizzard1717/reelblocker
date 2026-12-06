@@ -27,7 +27,9 @@ class BlockerService : AccessibilityService() {
 
     private var cooldownUntil = 0L
     private var exitStep = 0
-    private var exitMode: Decision? = null
+    private var currentPlan: List<Exit>? = null
+    private var onHomeFeed = false
+    private var feedLimitQuietUntil = 0L
     private var allowedSince: Long? = null
     private var lastEvalAt = 0L
 
@@ -103,13 +105,22 @@ class BlockerService : AccessibilityService() {
             scrollerHeight = rect.height(),
             screenHeight = resources.displayMetrics.heightPixels,
         )
-        val decision = tracker.onScroll(pkg, info)
+        var decision = tracker.onScroll(pkg, info)
+        val limit = Rules.forPackage(pkg)?.feedLimit
+        if (decision == Decision.NONE && onHomeFeed && limit != null && limit.exceeded(info) &&
+            SystemClock.elapsedRealtime() >= feedLimitQuietUntil
+        ) {
+            decision = Decision.FEED_LIMIT
+            // Instagram braucht einen Moment, um nach oben zu springen; Scrolls währenddessen nicht erneut werten.
+            feedLimitQuietUntil = SystemClock.elapsedRealtime() + FEED_LIMIT_QUIET_MS
+        }
         Diagnostics.log(
             "EVENT Scroll $pkg cls=${event.className} id=${src?.viewIdResourceName} " +
                 "from=${info.fromIndex} to=${info.toIndex} count=${info.itemCount} scrollY=${info.scrollY} " +
-                "h=${info.scrollerHeight}/${info.screenHeight} pager=${info.isFullscreenPager} -> $decision ${tracker.note}"
+                "h=${info.scrollerHeight}/${info.screenHeight} pager=${info.isFullscreenPager} " +
+                "homeFeed=$onHomeFeed -> $decision ${tracker.note}"
         )
-        if (decision != Decision.NONE) act(pkg, decision, null)
+        if (decision != Decision.NONE) act(pkg, decision, null, null)
     }
 
     private fun evaluate(eventPkg: String) {
@@ -122,26 +133,28 @@ class BlockerService : AccessibilityService() {
         val cls = Classifier.classify(app, snap.nodes)
         val authors = if (cls.type == ScreenType.VIDEO) Classifier.authors(app, snap.nodes) else emptySet()
         val decision = tracker.onScreen(pkg, cls.type, authors)
+        onHomeFeed = cls.type == ScreenType.OTHER && app.feedLimit?.isFeed(snap.nodes) == true
 
         if (Diagnostics.state == Diagnostics.State.RECORDING) {
             Diagnostics.log(
                 "BEWERTUNG $pkg: ${cls.type} (${cls.ruleName ?: "keine Regel"}) -> $decision | ${tracker.note}" +
-                    (if (authors.isNotEmpty()) " | Urheber=$authors" else "")
+                    (if (authors.isNotEmpty()) " | Urheber=$authors" else "") +
+                    (if (onHomeFeed) " | Home-Feed" else "")
             )
             cls.reasons.forEach { Diagnostics.log("   grund: $it") }
             Diagnostics.dumpTree(pkg, snap.nodes, force = decision != Decision.NONE)
         }
 
-        act(pkg, decision, snap)
+        act(pkg, decision, snap, cls.exit)
     }
 
-    private fun act(pkg: String, decision: Decision, snap: Snapshot?) {
+    private fun act(pkg: String, decision: Decision, snap: Snapshot?, ruleExit: List<Exit>?) {
         val now = SystemClock.elapsedRealtime()
         if (decision == Decision.NONE) {
             val since = allowedSince ?: now.also { allowedSince = it }
             if (now - since >= Rules.EXIT_PLAN_RESET_MS) {
                 exitStep = 0
-                exitMode = null
+                currentPlan = null
             }
             return
         }
@@ -156,10 +169,11 @@ class BlockerService : AccessibilityService() {
         val app = Rules.forPackage(pkg) ?: return
         val plan: List<Exit> = when (decision) {
             Decision.BACK_TO_CHAT -> listOf(Exit.Back, Exit.Back) + app.exitPlan
-            else -> app.exitPlan
+            Decision.FEED_LIMIT -> app.feedLimit?.exit ?: app.exitPlan
+            else -> ruleExit ?: app.exitPlan
         }
-        if (exitMode != decision) {
-            exitMode = decision
+        if (currentPlan != plan) {
+            currentPlan = plan
             exitStep = 0
         }
 
@@ -225,6 +239,7 @@ class BlockerService : AccessibilityService() {
 
     companion object {
         private const val MIN_CONTENT_EVAL_INTERVAL_MS = 450L
+        private const val FEED_LIMIT_QUIET_MS = 2_000L
 
         /** Für die Anzeige in der App: läuft der Dienst gerade? */
         @Volatile var running: Boolean = false
