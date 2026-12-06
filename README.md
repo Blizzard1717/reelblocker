@@ -28,7 +28,7 @@ Die App hat keine Internet-Berechtigung, sammelt keine Daten und zeigt keine Wer
 
 1. Öffne auf dem Handy im Browser die Seite **Releases** dieses Repositorys
    (`https://github.com/Blizzard1717/reelblocker/releases`).
-   Das Repository ist privat: Du musst im Handy-Browser bei GitHub angemeldet sein.
+   Ein GitHub-Konto brauchst du dafür nicht.
 2. Tippe beim neuesten Release auf die Datei **`ReelBlocker-….apk`**, um sie herunterzuladen.
 3. Öffne die heruntergeladene Datei (Benachrichtigung oder App „Dateien“ → „Downloads“).
 4. Android fragt, ob dein Browser bzw. „Dateien“ **unbekannte Apps installieren** darf.
@@ -92,6 +92,9 @@ oder etwas Erlaubtes wird fälschlich gesperrt. So bekommst du es repariert:
 **Datenschutz-Hinweis:** Die Datei enthält die Texte, die in den 30 Sekunden auf dem Bildschirm sichtbar waren
 (jeweils auf 40 Zeichen gekürzt), also eventuell auch Namen und Chat-Nachrichten. Öffne möglichst einen unverfänglichen Chat
 und schau vor dem Teilen kurz drüber. Die Datei bleibt auf deinem Handy, bis du sie selbst teilst; es werden höchstens die letzten 5 Aufzeichnungen behalten.
+
+**Diagnose-Dateien niemals öffentlich hochladen** (z. B. nicht in ein GitHub-Issue dieses Repositorys oder
+in einen Commit). Dieses Repository ist öffentlich – alles, was hier landet, kann jeder lesen.
 
 ---
 

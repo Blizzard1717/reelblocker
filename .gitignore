@@ -14,3 +14,12 @@ local.properties
 *.pfx
 keystore*
 signing*/
+
+# Diagnose-Aufzeichnungen enthalten Bildschirmtexte (evtl. Chats) – nie committen
+reelblocker-diagnose-*.txt
+*diagnose*.txt
+
+# Signier-Passwörter / lokale Geheimnisse
+PASSWORT*.txt
+*.pem
+.env*

@@ -1,5 +1,11 @@
 name: APK bauen
 
+# Sicherheit (öffentliches Repository):
+# - Läuft nur bei Pushes auf main, bei Tags v* und manuell – also nur für Leute mit Schreibrechten.
+#   Pull Requests aus Forks lösen diesen Workflow NICHT aus und kommen nie an die Signier-Secrets.
+# - Alle Actions sind auf einen festen Commit (SHA) gepinnt, damit ein kompromittiertes Tag nichts einschleusen kann.
+# - Der Build-Job darf das Repository nur lesen; Schreibrechte hat nur der kleine Release-Job.
+
 on:
   push:
     branches: [main]
@@ -7,33 +13,46 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      name: ${{ steps.ver.outputs.name }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
 
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           gradle-version: '8.14.3'
 
       - name: Versionsnummer festlegen
         id: ver
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             NAME="${GITHUB_REF_NAME#v}"
           else
-            NAME="$(sed -n 's/^rbVersion=//p' gradle.properties)-build.${{ github.run_number }}"
+            NAME="$(sed -n 's/^rbVersion=//p' gradle.properties)-build.${RUN_NUMBER}"
+          fi
+          # Nur harmlose Zeichen in der Versionsnummer zulassen.
+          if ! [[ "$NAME" =~ ^[0-9A-Za-z.+-]+$ ]]; then
+            echo "::error::Ungültige Versionsnummer: $NAME"
+            exit 1
           fi
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
-          echo "code=${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          echo "code=$RUN_NUMBER" >> "$GITHUB_OUTPUT"
 
       - name: Keystore aus Secrets holen
         env:
@@ -50,13 +69,21 @@ jobs:
           RB_KEYSTORE_FILE: ${{ runner.temp }}/release.p12
           RB_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           RB_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          VERSION_CODE: ${{ steps.ver.outputs.code }}
+          VERSION_NAME: ${{ steps.ver.outputs.name }}
         run: >
           gradle --no-daemon
           testReleaseUnitTest assembleRelease
-          -PversionCode=${{ steps.ver.outputs.code }}
-          -PversionName=${{ steps.ver.outputs.name }}
+          "-PversionCode=$VERSION_CODE"
+          "-PversionName=$VERSION_NAME"
+
+      - name: Keystore wieder löschen
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.p12"
 
       - name: APK prüfen (signiert, keine Internet-Berechtigung)
+        env:
+          VERSION_NAME: ${{ steps.ver.outputs.name }}
         run: |
           APK=app/build/outputs/apk/release/app-release.apk
           test -f "$APK" || { echo "::error::Keine signierte APK gefunden"; ls -R app/build/outputs/apk; exit 1; }
@@ -71,17 +98,30 @@ jobs:
             exit 1
           fi
           mkdir -p out
-          cp "$APK" "out/ReelBlocker-${{ steps.ver.outputs.name }}.apk"
+          cp "$APK" "out/ReelBlocker-${VERSION_NAME}.apk"
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ReelBlocker-${{ steps.ver.outputs.name }}
           path: out/*.apk
 
-      - name: GitHub-Release anlegen (nur bei Tags v*)
-        if: startsWith(github.ref, 'refs/tags/v')
+  release:
+    # Nur bei Tags v*: fertige APK an ein GitHub-Release hängen.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ReelBlocker-${{ needs.build.outputs.name }}
+          path: out
+
+      - name: GitHub-Release anlegen
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           gh release create "$GITHUB_REF_NAME" out/*.apk \
             --title "ReelBlocker $GITHUB_REF_NAME" \
